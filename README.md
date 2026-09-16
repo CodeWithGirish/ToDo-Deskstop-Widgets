@@ -21,7 +21,9 @@ A lightweight, always-on-desktop **Todo Widget** for Windows built with **WPF (.
 
 ## 📸 Preview
 
-> _A 400×600 semi-transparent widget card that floats on your desktop wallpaper._
+A 400×600 semi-transparent widget card that floats on your desktop wallpaper.
+
+![Desktop Todo Widget preview](desktop_widget_preview.png)
 
 ---
 
