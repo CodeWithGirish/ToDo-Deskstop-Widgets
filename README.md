@@ -21,7 +21,9 @@ A lightweight, always-on-desktop **Todo Widget** for Windows built with **WPF (.
 
 ## 📸 Preview
 
-> _A 400×600 semi-transparent widget card that floats on your desktop wallpaper._
+A 400×600 semi-transparent widget card that floats on your desktop wallpaper.
+
+![Desktop Todo Widget preview](desktop_widget_preview.png)
 
 ---
 
@@ -47,30 +49,43 @@ A lightweight, always-on-desktop **Todo Widget** for Windows built with **WPF (.
 
 ### Run from Source
 
-```bash
-git clone https://github.com/YOUR_USERNAME/DesktopTodoWidget.git
-cd DesktopTodoWidget/DesktopTodoWidget
+```bat
+git clone https://github.com/YOUR_USERNAME/ToDo-Deskstop-Widgets.git
+cd .\ToDo-Deskstop-Widgets\DesktopTodoWidget
 dotnet run
 ```
 
-### Build a Standalone `.exe`
+### Build / Helper Scripts
 
-```bash
-dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true
+Run from the repo root (or by double-clicking files in `build\`):
+
+| Script | What it does |
+| ------ | ------------ |
+| `.\build\build.bat` | Builds a standalone `.exe` |
+| `.\build\run.bat` | Launches the `exe` |
+| `.\build\build_and_run.bat` | Builds, then launches |
+| `.\build\add_startup_shortcut.bat` | Creates a Startup-folder shortcut so the widget starts with Windows |
+
+#### Build a Standalone `.exe` (manual)
+
+```bat
+dotnet publish -c Release -r win-x64
 ```
 
-The output `.exe` will be in:
+#### Output `exe` Location
 
-```
-bin/Release/net8.0-windows/win-x64/publish/
+Building writes the `.exe` to:
+
+```txt
+.\DesktopTodoWidget\bin\Release\net8.0-windows\win-x64\publish\DesktopTodoWidget.exe
 ```
 
 ---
 
 ## 📁 Project Structure
 
-```
-DesktopTodoWidget-v1/
+```txt
+ToDo-Deskstop-Widgets/
 ├── DesktopTodoWidget/
 │   ├── App.xaml               # Application entry point
 │   ├── App.xaml.cs
@@ -79,6 +94,11 @@ DesktopTodoWidget-v1/
 │   ├── WinAPI.cs              # P/Invoke Win32 API declarations
 │   └── DesktopTodoWidget.csproj
 ├── DesktopTodoWidget.sln
+├── build/
+│   ├── build.bat              # Publish standalone exe
+│   ├── run.bat                # Launch published exe
+│   ├── build_and_run.bat      # Publish then launch
+│   └── add_startup_shortcut.bat
 └── README.md
 ```
 
@@ -102,7 +122,7 @@ The widget uses a well-known Windows shell trick to embed itself into the deskto
 
 Tasks are stored as a JSON array at:
 
-```
+```txt
 %AppData%\DesktopTodoWidget\tasks.json
 ```
 
@@ -137,7 +157,7 @@ Example format:
 
 A diagnostic log is written to the system temp folder:
 
-```
+```txt
 %TEMP%\DesktopTodoWidget_DEBUG.log
 ```
 
@@ -147,7 +167,12 @@ Useful for troubleshooting startup or embedding issues.
 
 ## 📋 Auto-Start on Windows Boot (Optional)
 
-To have the widget start automatically with Windows:
+To have the widget start automatically with Windows, build the `exe`, and then run:
+
+```bat
+.\build\add_startup_shortcut.bat
+```
+Or, create the shortcut manually:
 
 1. Press `Win + R`, type `shell:startup`, and press Enter.
 2. Place a shortcut to `DesktopTodoWidget.exe` in that folder.
@@ -164,8 +189,3 @@ MIT License — free to use, modify, and distribute.
 
 - The `WorkerW` / `Progman` desktop embedding technique is a community-discovered Windows shell trick.
 - Built with ❤️ using WPF and .NET 8.
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
