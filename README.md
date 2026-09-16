@@ -21,7 +21,9 @@ A lightweight, always-on-desktop **Todo Widget** for Windows built with **WPF (.
 
 ## 📸 Preview
 
-> _A 400×600 semi-transparent widget card that floats on your desktop wallpaper._
+A 400×600 semi-transparent widget card that floats on your desktop wallpaper.
+
+![Desktop Todo Widget preview](desktop_widget_preview.png)
 
 ---
 
@@ -100,9 +102,9 @@ The widget uses a well-known Windows shell trick to embed itself into the deskto
 
 ## 💾 Data Storage
 
-Tasks are stored as a JSON array at:
+### Tasks are stored as a JSON array at:
 
-```
+```cmd
 %AppData%\DesktopTodoWidget\tasks.json
 ```
 
@@ -113,6 +115,18 @@ Example format:
   { "Text": "Buy groceries", "IsChecked": false },
   { "Text": "Read a book", "IsChecked": true }
 ]
+```
+
+### Last widget position is stored at:
+
+```cmd
+%AppData%\DesktopTodoWidget\window.json
+```
+
+Example format:
+
+```json
+{"Left":1000,"Top":25,"IsLocked":false}
 ```
 
 ---
@@ -164,8 +178,3 @@ MIT License — free to use, modify, and distribute.
 
 - The `WorkerW` / `Progman` desktop embedding technique is a community-discovered Windows shell trick.
 - Built with ❤️ using WPF and .NET 8.
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
-"# ToDo-Deskstop-Widgets" 
