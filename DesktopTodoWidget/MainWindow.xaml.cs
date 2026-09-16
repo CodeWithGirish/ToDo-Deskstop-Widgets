@@ -7,6 +7,8 @@ using System.Windows.Input;
 using System;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace DesktopTodoWidget
 {
@@ -17,7 +19,15 @@ namespace DesktopTodoWidget
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "DesktopTodoWidget",
             "tasks.json");
+        private string PlacementPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "DesktopTodoWidget",
+            "window.json");
         private bool _isLocked = false;
+        private bool _suppressPlacementSave = false;
+        private IntPtr _desktopParent = IntPtr.Zero;
+        private WindowPlacement? _savedPlacement;
+        private DispatcherTimer? _placementSaveTimer;
 
         public MainWindow()
         {
@@ -34,11 +44,15 @@ namespace DesktopTodoWidget
                     if (!_isLocked && (e.OriginalSource is Border || e.OriginalSource is Grid || e.OriginalSource is TextBlock))
                     {
                         this.DragMove();
+                        CaptureAndSavePlacement();
                     }
                 };
 
                 this.StateChanged += MainWindow_StateChanged;
+                this.LocationChanged += MainWindow_LocationChanged;
+                this.Closing += MainWindow_Closing;
 
+                RestoreWindowPlacement();
                 TaskList.ItemsSource = Tasks;
                 LoadTasks();
                 LogDiagnostic("MainWindow Constructor Finished");
@@ -56,6 +70,16 @@ namespace DesktopTodoWidget
             {
                 this.WindowState = WindowState.Normal;
             }
+        }
+
+        private void MainWindow_LocationChanged(object? sender, EventArgs e)
+        {
+            ScheduleSavePlacement();
+        }
+
+        private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            CaptureAndSavePlacement();
         }
 
         protected override async void OnSourceInitialized(EventArgs e)
@@ -175,6 +199,7 @@ namespace DesktopTodoWidget
             if (LockToggle == null || LockIcon == null) return;
             _isLocked = LockToggle.IsChecked == true;
             LockIcon.Text = _isLocked ? "🔒" : "🔓";
+            CaptureAndSavePlacement();
         }
 
         private void TaskInput_KeyDown(object sender, KeyEventArgs e)
@@ -324,6 +349,7 @@ namespace DesktopTodoWidget
 
                 // Step 3: Parent our window to WorkerW (or Progman as fallback)
                 IntPtr targetParent = (workerw != IntPtr.Zero) ? workerw : progman;
+                _desktopParent = targetParent;
                 WinAPI.SetParent(hwnd, targetParent);
                 LogDiagnostic($"SetParent to: {targetParent}");
 
@@ -342,9 +368,7 @@ namespace DesktopTodoWidget
                 WinAPI.SetWindowLong(hwnd, WinAPI.GWL_EXSTYLE, exStyle | WinAPI.WS_EX_TOOLWINDOW);
 
                 // Step 6: Position window and force it visible
-                WinAPI.SetWindowPos(hwnd, WinAPI.HWND_TOP,
-                    (int)this.Left, (int)this.Top, (int)this.Width, (int)this.Height,
-                    WinAPI.SWP_NOACTIVATE | WinAPI.SWP_SHOWWINDOW);
+                ApplyDesktopPosition(hwnd);
 
                 // Step 7: ShowWindow ensures it's rendered after the parent change
                 WinAPI.ShowWindow(hwnd, WinAPI.SW_SHOWNA);
@@ -375,16 +399,283 @@ namespace DesktopTodoWidget
                 {
                     LogDiagnostic("Safety Timer: Window was hidden! Re-showing...");
                     WinAPI.ShowWindow(hwnd, WinAPI.SW_SHOWNA);
-                    WinAPI.SetWindowPos(hwnd, WinAPI.HWND_TOP,
-                        (int)this.Left, (int)this.Top, (int)this.Width, (int)this.Height,
-                        WinAPI.SWP_NOACTIVATE | WinAPI.SWP_SHOWWINDOW);
+                    ApplyDesktopPosition(hwnd);
                 }
             };
             timer.Start();
             LogDiagnostic("Safety Timer Started (5s interval)");
         }
 
+        private void RestoreWindowPlacement()
+        {
+            try
+            {
+                if (File.Exists(PlacementPath))
+                {
+                    var placement = JsonSerializer.Deserialize<WindowPlacement>(File.ReadAllText(PlacementPath));
+                    if (placement != null)
+                    {
+                        _suppressPlacementSave = true;
+                        ApplyLockState(placement.IsLocked);
 
+                        if (IsValidPlacement(placement) && IsOnVirtualScreen(placement.Left, placement.Top, this.ActualWidthOrFallback(), this.ActualHeightOrFallback()))
+                        {
+                            _savedPlacement = placement;
+                            this.Left = placement.Left;
+                            this.Top = placement.Top;
+                            _suppressPlacementSave = false;
+                            LogDiagnostic($"Restored window placement: {placement.Left},{placement.Top}, locked={placement.IsLocked}");
+                            return;
+                        }
+
+                        LogDiagnostic($"Saved placement off-screen or invalid ({placement.Left},{placement.Top}); using default position");
+                        _suppressPlacementSave = false;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogDiagnostic($"RestoreWindowPlacement Error: {ex.Message}");
+                _suppressPlacementSave = false;
+            }
+
+            ApplyDefaultPlacement();
+        }
+
+        private void ApplyDefaultPlacement()
+        {
+            var pos = GetDefaultUpperRightPosition();
+            _suppressPlacementSave = true;
+            this.Left = pos.X;
+            this.Top = pos.Y;
+            _savedPlacement = new WindowPlacement
+            {
+                Left = pos.X,
+                Top = pos.Y,
+                IsLocked = _isLocked
+            };
+            _suppressPlacementSave = false;
+            LogDiagnostic($"Applied default upper-right placement: {pos.X},{pos.Y}");
+        }
+
+        /// <summary>
+        /// Upper-right of the primary work area (excludes the taskbar), with
+        /// margins that scale with screen size so the inset looks similar
+        /// across resolutions and DPI settings.
+        /// </summary>
+        private Point GetDefaultUpperRightPosition()
+        {
+            var workArea = SystemParameters.WorkArea;
+            double width = ActualWidthOrFallback();
+            double height = ActualHeightOrFallback();
+
+            // ~2% horizontal / ~3% vertical inset, with a floor so it never
+            // hugs the edge on small screens. On 1920x1080 this is ~38x32,
+            // matching the screenshot's upper-right padding.
+            double marginX = Math.Max(16, workArea.Width * 0.02);
+            double marginY = Math.Max(16, workArea.Height * 0.03);
+
+            double left = workArea.Right - width - marginX;
+            double top = workArea.Top + marginY;
+
+            left = Math.Max(workArea.Left, left);
+            top = Math.Max(workArea.Top, Math.Min(top, workArea.Bottom - height));
+
+            return new Point(left, top);
+        }
+
+        private double ActualWidthOrFallback()
+        {
+            if (!double.IsNaN(this.ActualWidth) && this.ActualWidth > 0)
+                return this.ActualWidth;
+            if (!double.IsNaN(this.Width) && this.Width > 0)
+                return this.Width;
+            return 400;
+        }
+
+        private double ActualHeightOrFallback()
+        {
+            if (!double.IsNaN(this.ActualHeight) && this.ActualHeight > 0)
+                return this.ActualHeight;
+            if (!double.IsNaN(this.Height) && this.Height > 0)
+                return this.Height;
+            return 600;
+        }
+
+        private void ScheduleSavePlacement()
+        {
+            if (_suppressPlacementSave)
+                return;
+
+            if (_placementSaveTimer == null)
+            {
+                _placementSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+                _placementSaveTimer.Tick += PlacementSaveTimer_Tick;
+            }
+
+            _placementSaveTimer.Stop();
+            _placementSaveTimer.Start();
+        }
+
+        private void PlacementSaveTimer_Tick(object? sender, EventArgs e)
+        {
+            _placementSaveTimer?.Stop();
+            CaptureAndSavePlacement();
+        }
+
+        private void CaptureAndSavePlacement()
+        {
+            if (_suppressPlacementSave)
+                return;
+
+            try
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                double left;
+                double top;
+
+                if (hwnd != IntPtr.Zero && WinAPI.GetWindowRect(hwnd, out var rect))
+                {
+                    var dip = DevicePixelsToDip(rect.Left, rect.Top);
+                    left = dip.X;
+                    top = dip.Y;
+                }
+                else if (!double.IsNaN(this.Left) && !double.IsNaN(this.Top))
+                {
+                    left = this.Left;
+                    top = this.Top;
+                }
+                else
+                {
+                    return;
+                }
+
+                _savedPlacement = new WindowPlacement
+                {
+                    Left = left,
+                    Top = top,
+                    IsLocked = _isLocked
+                };
+                Directory.CreateDirectory(Path.GetDirectoryName(PlacementPath)!);
+                File.WriteAllText(PlacementPath, JsonSerializer.Serialize(_savedPlacement));
+            }
+            catch (Exception ex)
+            {
+                LogDiagnostic($"SaveWindowPlacement Error: {ex.Message}");
+            }
+        }
+
+        private void ApplyDesktopPosition(IntPtr hwnd)
+        {
+            double dipLeft;
+            double dipTop;
+
+            if (_savedPlacement != null)
+            {
+                dipLeft = _savedPlacement.Left;
+                dipTop = _savedPlacement.Top;
+            }
+            else if (!double.IsNaN(this.Left) && !double.IsNaN(this.Top))
+            {
+                dipLeft = this.Left;
+                dipTop = this.Top;
+            }
+            else
+            {
+                var fallback = GetDefaultUpperRightPosition();
+                dipLeft = fallback.X;
+                dipTop = fallback.Y;
+            }
+
+            var devicePos = DipToDevicePixels(dipLeft, dipTop);
+            var deviceSize = DipToDevicePixels(this.Width, this.Height);
+            var pt = new WinAPI.POINT
+            {
+                X = (int)Math.Round(devicePos.X),
+                Y = (int)Math.Round(devicePos.Y)
+            };
+
+            if (_desktopParent != IntPtr.Zero)
+            {
+                WinAPI.MapWindowPoints(IntPtr.Zero, _desktopParent, ref pt, 1);
+            }
+
+            _suppressPlacementSave = true;
+            WinAPI.SetWindowPos(
+                hwnd,
+                WinAPI.HWND_TOP,
+                pt.X,
+                pt.Y,
+                Math.Max(1, (int)Math.Round(deviceSize.X)),
+                Math.Max(1, (int)Math.Round(deviceSize.Y)),
+                WinAPI.SWP_NOACTIVATE | WinAPI.SWP_SHOWWINDOW);
+            _suppressPlacementSave = false;
+        }
+
+        private Point DevicePixelsToDip(int x, int y)
+        {
+            var source = PresentationSource.FromVisual(this);
+            if (source?.CompositionTarget != null)
+            {
+                return source.CompositionTarget.TransformFromDevice.Transform(new Point(x, y));
+            }
+
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return new Point(x / dpi.DpiScaleX, y / dpi.DpiScaleY);
+        }
+
+        private Point DipToDevicePixels(double x, double y)
+        {
+            var source = PresentationSource.FromVisual(this);
+            if (source?.CompositionTarget != null)
+            {
+                return source.CompositionTarget.TransformToDevice.Transform(new Point(x, y));
+            }
+
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return new Point(x * dpi.DpiScaleX, y * dpi.DpiScaleY);
+        }
+
+        private static bool IsValidPlacement(WindowPlacement placement)
+        {
+            return !double.IsNaN(placement.Left)
+                && !double.IsNaN(placement.Top)
+                && !double.IsInfinity(placement.Left)
+                && !double.IsInfinity(placement.Top);
+        }
+
+        private void ApplyLockState(bool locked)
+        {
+            _isLocked = locked;
+            if (LockToggle != null && LockToggle.IsChecked != locked)
+            {
+                LockToggle.IsChecked = locked;
+            }
+            if (LockIcon != null)
+            {
+                LockIcon.Text = locked ? "🔒" : "🔓";
+            }
+        }
+
+        private static bool IsOnVirtualScreen(double left, double top, double width, double height)
+        {
+            double vsLeft = SystemParameters.VirtualScreenLeft;
+            double vsTop = SystemParameters.VirtualScreenTop;
+            double vsRight = vsLeft + SystemParameters.VirtualScreenWidth;
+            double vsBottom = vsTop + SystemParameters.VirtualScreenHeight;
+
+            const double minVisible = 64;
+            double visibleWidth = Math.Min(left + width, vsRight) - Math.Max(left, vsLeft);
+            double visibleHeight = Math.Min(top + height, vsBottom) - Math.Max(top, vsTop);
+            return visibleWidth >= minVisible && visibleHeight >= minVisible;
+        }
+    }
+
+    public class WindowPlacement
+    {
+        public double Left { get; set; }
+        public double Top { get; set; }
+        public bool IsLocked { get; set; }
     }
 
     public class TaskItem

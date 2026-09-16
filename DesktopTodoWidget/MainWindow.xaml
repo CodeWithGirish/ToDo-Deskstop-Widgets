@@ -9,7 +9,8 @@
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="False"
-        ShowInTaskbar="False">
+        ShowInTaskbar="False"
+        WindowStartupLocation="Manual">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" 
